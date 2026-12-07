@@ -212,12 +212,12 @@ fi
 has_plugin_commands=false
 [[ ${#CMD_ITEMS[@]} -gt 0 ]] && has_plugin_commands=true
 
-# Only the command hook runs the step's command. Under pre-command and
-# post-command it belongs to whoever owns the command hook — the agent, or
-# another plugin — so it is not ours to run and cannot conflict with the
-# plugin's own command. BUILDKITE_COMMAND is already exported by the time those
-# hooks fire, so treating it as a conflict would fail every step that has both
-# a command and this plugin bracketing it.
+# Only the command hook runs the step's command in the container. Under
+# pre-command and post-command, hooks/command runs it on the agent instead (see
+# lib/step-command.bash), so it cannot conflict with the plugin's own command.
+# BUILDKITE_COMMAND is already exported by the time those hooks fire, so
+# treating it as a conflict would fail every step that has both a command and
+# this plugin bracketing it.
 has_step_commands=false
 if [[ "$HOOK" == "command" ]]; then
   [[ -n "${BUILDKITE_COMMAND:-}" ]] && has_step_commands=true

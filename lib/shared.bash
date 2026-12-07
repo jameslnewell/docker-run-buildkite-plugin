@@ -17,6 +17,24 @@ plugin_run_name() {
   fi
 }
 
+# Fails on a `hook` value no router handles. Every hook would otherwise skip
+# the entry, and the step would pass without it. Also fails without a job ID,
+# which names the containers and keys the markers that hooks/pre-command and
+# lib/step-command.bash export, where an empty one would match an unset marker.
+plugin_check_hook() {
+  if [[ -z "${BUILDKITE_JOB_ID:-}" ]]; then
+    echo "+++ Error: The docker-run plugin needs BUILDKITE_JOB_ID, which the agent sets for every job."
+    exit 1
+  fi
+  case "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" in
+    command | pre-command | post-command) ;;
+    *)
+      echo "+++ Error: The docker-run plugin's hook option must be command, pre-command or post-command, not \"${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK}\"."
+      exit 1
+      ;;
+  esac
+}
+
 # Reads a plugin array option into the global `result` array, returning non-zero
 # when the option is unset so callers can branch on it. Named after (and behaving
 # like) plugin_read_list_into_result in the official buildkite docker plugin.

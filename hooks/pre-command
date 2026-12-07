@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" != "pre-command" ]] && exit 0
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${DIR}/../lib/run.bash"
+source "${DIR}/../lib/shared.bash"
+plugin_check_hook
+case "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" in
+  pre-command)
+    source "${DIR}/../lib/run.bash"
+    ;;
+  command)
+    # Tells the step's other docker-run entries that this one runs the step's
+    # command (see lib/step-command.bash). The agent sources this hook and
+    # passes on what it exports, but drops it if the hook calls exit, so this
+    # must fall through to the end. Holds the job ID, so a value inherited from
+    # outside the job isn't mistaken for one of its entries.
+    export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="$BUILDKITE_JOB_ID"
+    ;;
+esac

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" != "post-command" ]] && exit 0
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${DIR}/../lib/shared.bash"
+plugin_check_hook
+[[ "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" != "post-command" ]] && exit 0
 source "${DIR}/../lib/run.bash"

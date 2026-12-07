@@ -1,9 +1,14 @@
 #!/usr/bin/env bats
 
 setup() {
+  load helpers
   export PLUGIN_PATH="${BATS_TEST_DIRNAME}/.."
   export BUILDKITE_JOB_ID="docker-run-test-$$"
   export BUILDKITE_PLUGIN_DOCKER_RUN_IMAGE="busybox:latest"
+  # The agent's settings for running the step's command, and what earlier
+  # docker-run entries export, in case the suite runs inside a job.
+  unset BUILDKITE_COMMAND BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS
+  unset DOCKER_RUN_PLUGIN_COMMAND_ENTRY DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND
 }
 
 teardown() {
@@ -91,20 +96,52 @@ skip_if_no_docker() {
 
   # The step keeps its own command; both plugin runs live in the same job, so
   # they would clash if the container name were keyed on the job alone.
-  export BUILDKITE_COMMAND="echo the step's own command"
+  export BUILDKITE_COMMAND="printf '%s-%s\\n' step ran"
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="echo"
 
+  # The agent runs every entry's pre-command hook, then every entry's command
+  # hook in place of its default command phase, then every post-command hook.
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="before"
-  run bash "$PLUGIN_PATH/hooks/pre-command"
+  run_hook "$PLUGIN_PATH/hooks/pre-command"
   [[ $status -eq 0 ]]
   [[ "$output" == *"before"* ]]
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
 
+  # The first entry runs the step's command and the second does not.
+  run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"step-ran"* ]]
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command"
+  run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" != *"step-ran"* ]]
+
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="after"
-  run bash "$PLUGIN_PATH/hooks/post-command"
+  run_hook "$PLUGIN_PATH/hooks/post-command"
   [[ $status -eq 0 ]]
   [[ "$output" == *"after"* ]]
+}
+
+@test "integration: a pre-command run before a command run leaves the step's command to the container" {
+  skip_if_no_docker
+
+  export BUILDKITE_COMMAND="echo step-ran-in-\$(hostname)"
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="true" \
+    run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
+  run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" != *"step-ran"* ]]
+  run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"step-ran-in-"* ]]
+  [[ "$output" != *"step-ran-in-$(hostname)"* ]]
 }
 
 @test "integration: handles command failure gracefully" {
