@@ -11,7 +11,8 @@ case "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" in
     # Tells the step's other docker-run entries that this one runs the step's
     # command (see lib/step-command.bash). The agent sources this hook and
     # passes on what it exports, but drops it if the hook calls exit, so this
-    # must fall through to the end.
-    export DOCKER_RUN_PLUGIN_COMMAND_ENTRY=true
+    # must fall through to the end. Holds the job ID, so a value inherited from
+    # outside the job isn't mistaken for one of its entries.
+    export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="$BUILDKITE_JOB_ID"
     ;;
 esac

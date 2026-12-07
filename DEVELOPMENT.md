@@ -39,7 +39,7 @@ Every hook file is a router: `hooks/<phase>` fails on a `hook` value outside the
 
 `hooks/command` is the exception. A plugin's command hook replaces the agent's default command phase, so when `hook` selects another phase it can't simply exit: it sources [`lib/step-command.bash`](./lib/step-command.bash), which runs the step's command on the agent the way that phase does (`defaultCommandPhase` in the agent's `internal/job/executor.go`). `hooks/pre-command` is the other exception: under `hook: command` it exports `DOCKER_RUN_PLUGIN_COMMAND_ENTRY`, and the entry that runs the step's command on the agent exports `DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND`, so that only one entry runs the command.
 
-That relies on the agent sourcing each shell hook in a wrapper that records its environment before and after, and applying the difference to every hook after it (`runWrappedShellScriptHook` in `internal/job/executor.go`, and `internal/job/hook/wrapper.go`). The wrapper records nothing when the hook calls `exit`, so a hook that exports these must reach its end. The tests' `run_hook` helper sources hooks the same way.
+That relies on the agent sourcing each shell hook in a wrapper that records its environment before and after, and applying the difference to every hook after it (`runWrappedShellScriptHook` in `internal/job/executor.go`, and `internal/job/hook/wrapper.go`). The wrapper records nothing when the hook calls `exit`, so a hook that exports these must reach its end. Both hold the job ID, so a value inherited from outside the job is ignored. The `run_hook` helper in [`tests/helpers.bash`](./tests/helpers.bash) sources hooks the same way.
 
 ## Testing
 

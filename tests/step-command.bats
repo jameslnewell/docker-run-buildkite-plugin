@@ -7,6 +7,7 @@ setup() {
   load "${BATS_LIB_PATH}/bats-support/load.bash"
   load "${BATS_LIB_PATH}/bats-assert/load.bash"
   load "${BATS_LIB_PATH}/bats-mock/stub.bash"
+  load helpers
 
   # Absolute, because the tests below run from a scratch checkout.
   PLUGIN_DIR="$(cd "${PLUGIN_DIR:-.}" && pwd)"
@@ -27,21 +28,16 @@ teardown() {
   unstub docker 2>/dev/null || true
 }
 
-# Runs a hook the way the agent does: sources it in a wrapper that records what
-# it exports, then passes that on to the hooks after it (runWrappedShellScriptHook
-# in buildkite/agent's internal/job/executor.go). As under the agent, a hook
-# that exits early passes nothing on.
-run_hook() {
-  local env_file="${BATS_TEST_TMPDIR}/hook.env"
-  rm -f "$env_file"
-  # shellcheck disable=SC2016
-  run bash -c '. "$1"; status=$?; { env | grep "^DOCKER_RUN_PLUGIN_" || true; } > "$2"; exit "$status"' _ "$1" "$env_file"
-  if [[ -f "$env_file" ]]; then
-    local name value
-    while IFS='=' read -r name value; do
-      export "${name}=${value}"
-    done < "$env_file"
-  fi
+# --- the run_hook test helper ---
+
+@test "run_hook carries over only what the hook exported" {
+  # A multi-line value that holds a line looking like one of the variables.
+  export BUILDKITE_COMMAND=$'echo hi\nDOCKER_RUN_PLUGIN_RAN_STEP_COMMAND=test-job-id'
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+
+  assert_success
+  [[ -z "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" ]]
 }
 
 # --- runs the step's command on the agent ---
@@ -218,7 +214,7 @@ run_hook() {
     BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="$hook" run_hook "$PLUGIN_DIR/hooks/pre-command"
     assert_success
     assert_output ""
-    [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "true" ]]
+    [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "$BUILDKITE_JOB_ID" ]]
   done
 }
 
@@ -241,7 +237,7 @@ run_hook() {
 
   BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
   assert_success
-  [[ "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" == "true" ]]
+  [[ "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" == "$BUILDKITE_JOB_ID" ]]
 
   BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/command"
   assert_success
@@ -300,8 +296,19 @@ run_hook() {
   [[ ! -e "$RAN" ]]
 }
 
+@test "values inherited from another job don't stop the step's command running" {
+  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="another-job-id"
+  export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND="another-job-id"
+  export BUILDKITE_COMMAND="touch ${RAN}"
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
+
+  assert_success
+  [[ -e "$RAN" ]]
+}
+
 @test "alongside a command entry, a step with no command runs nothing on the agent" {
-  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="true"
+  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="$BUILDKITE_JOB_ID"
 
   BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
 
@@ -311,7 +318,7 @@ run_hook() {
 
 @test "strict single hooks fails a pre-command entry listed before a command entry" {
   export BUILDKITE_STRICT_SINGLE_HOOKS="true"
-  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="true"
+  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="$BUILDKITE_JOB_ID"
 
   # Even when the step has no command: the command entry runs the plugin's own.
   for command in "make" ""; do

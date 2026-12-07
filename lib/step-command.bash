@@ -13,6 +13,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shared.bash"
 # pre-command hook before any command hook. So a `hook: command` entry
 # announces itself from its pre-command hook (see hooks/pre-command), and the
 # entry that runs the command here tells the entries after it that it has.
+# Both hold the job ID, so a value inherited from outside the job is ignored.
 plugin_step_command() {
   # The default phase trims the command before deciding there is none. It then
   # fails the job, but a step with no command of its own is how this plugin's
@@ -21,7 +22,7 @@ plugin_step_command() {
   local has_step_command=true
   [[ -n "${BUILDKITE_COMMAND:-}" && -n "${BUILDKITE_COMMAND//[[:space:]]/}" ]] || has_step_command=false
 
-  if [[ -n "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" ]]; then
+  if [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "$BUILDKITE_JOB_ID" ]]; then
     # Strict single hooks runs only the first plugin's command hook. This one
     # is running, so the `hook: command` entry never will, even when the step
     # has no command and that entry would have run the plugin's own.
@@ -37,7 +38,7 @@ plugin_step_command() {
 
   [[ "$has_step_command" == "true" ]] || return 0
 
-  if [[ -n "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" ]]; then
+  if [[ "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" == "$BUILDKITE_JOB_ID" ]]; then
     echo "An earlier docker-run entry ran the step's command."
     return 0
   fi
@@ -96,6 +97,6 @@ plugin_step_command() {
   ) || status=$?
   # Reaches later entries only if this hook passes: the agent stops running
   # command hooks at the first that fails.
-  export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND=true
+  export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND="$BUILDKITE_JOB_ID"
   return "$status"
 }
