@@ -30,7 +30,7 @@ teardown() {
 
 # --- the run_hook test helper ---
 
-@test "run_hook carries over only what the hook exported" {
+@test "run_hook doesn't carry over a line of a multi-line value that looks like an export" {
   # A multi-line value that holds a line looking like one of the variables.
   export BUILDKITE_COMMAND=$'echo hi\nDOCKER_RUN_PLUGIN_RAN_STEP_COMMAND=test-job-id'
 
@@ -296,15 +296,26 @@ teardown() {
   [[ ! -e "$RAN" ]]
 }
 
-@test "values inherited from another job don't stop the step's command running" {
+@test "values inherited from another job don't stop the step's command running, and don't reach it" {
   export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="another-job-id"
   export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND="another-job-id"
-  export BUILDKITE_COMMAND="touch ${RAN}"
+  export BUILDKITE_COMMAND='echo "entry=${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-unset}"'
 
   BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
 
   assert_success
-  [[ -e "$RAN" ]]
+  assert_line "entry=unset"
+}
+
+@test "an empty job ID fails rather than match an unset marker" {
+  export BUILDKITE_JOB_ID=""
+  export BUILDKITE_COMMAND="touch ${RAN}"
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/command"
+
+  assert_failure
+  assert_output --partial "needs BUILDKITE_JOB_ID"
+  [[ ! -e "$RAN" ]]
 }
 
 @test "alongside a command entry, a step with no command runs nothing on the agent" {

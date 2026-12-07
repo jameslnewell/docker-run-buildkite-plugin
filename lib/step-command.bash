@@ -22,6 +22,12 @@ plugin_step_command() {
   local has_step_command=true
   [[ -n "${BUILDKITE_COMMAND:-}" && -n "${BUILDKITE_COMMAND//[[:space:]]/}" ]] || has_step_command=false
 
+  # An empty job ID would match an unset marker below.
+  if [[ -z "${BUILDKITE_JOB_ID:-}" ]]; then
+    echo "+++ Error: The docker-run plugin needs BUILDKITE_JOB_ID, which the agent sets for every job."
+    exit 1
+  fi
+
   if [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "$BUILDKITE_JOB_ID" ]]; then
     # Strict single hooks runs only the first plugin's command hook. This one
     # is running, so the `hook: command` entry never will, even when the step
@@ -87,10 +93,11 @@ plugin_step_command() {
   local status=0
   (
     # The default phase runs without any plugin's configuration in its
-    # environment.
+    # environment. The markers are this plugin's too, and one inherited from
+    # outside the job and ignored would otherwise reach the command.
     while read -r name; do
       case "$name" in
-        BUILDKITE_PLUGIN_DOCKER_RUN_* | BUILDKITE_PLUGIN_NAME | BUILDKITE_PLUGIN_CONFIGURATION) unset "$name" ;;
+        BUILDKITE_PLUGIN_DOCKER_RUN_* | BUILDKITE_PLUGIN_NAME | BUILDKITE_PLUGIN_CONFIGURATION | DOCKER_RUN_PLUGIN_*) unset "$name" ;;
       esac
     done < <(compgen -e)
     exec "${interpreter[@]}" "$command_to_run"
