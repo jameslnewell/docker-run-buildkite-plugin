@@ -22,12 +22,6 @@ plugin_step_command() {
   local has_step_command=true
   [[ -n "${BUILDKITE_COMMAND:-}" && -n "${BUILDKITE_COMMAND//[[:space:]]/}" ]] || has_step_command=false
 
-  # An empty job ID would match an unset marker below.
-  if [[ -z "${BUILDKITE_JOB_ID:-}" ]]; then
-    echo "+++ Error: The docker-run plugin needs BUILDKITE_JOB_ID, which the agent sets for every job."
-    exit 1
-  fi
-
   if [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "$BUILDKITE_JOB_ID" ]]; then
     # Strict single hooks runs only the first plugin's command hook. This one
     # is running, so the `hook: command` entry never will, even when the step

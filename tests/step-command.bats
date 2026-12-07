@@ -299,22 +299,26 @@ teardown() {
 @test "values inherited from another job don't stop the step's command running, and don't reach it" {
   export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="another-job-id"
   export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND="another-job-id"
-  export BUILDKITE_COMMAND='echo "entry=${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-unset}"'
+  export BUILDKITE_COMMAND='echo "entry=${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-unset} ran=${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-unset}"'
 
   BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
 
   assert_success
-  assert_line "entry=unset"
+  assert_line "entry=unset ran=unset"
 }
 
 @test "an empty job ID fails rather than match an unset marker" {
   export BUILDKITE_JOB_ID=""
   export BUILDKITE_COMMAND="touch ${RAN}"
 
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/command"
-
-  assert_failure
-  assert_output --partial "needs BUILDKITE_JOB_ID"
+  for hook in pre-command command; do
+    BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/${hook}"
+    assert_failure
+    assert_output --partial "needs BUILDKITE_JOB_ID"
+    BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run "$PLUGIN_DIR/hooks/${hook}"
+    assert_failure
+    assert_output --partial "needs BUILDKITE_JOB_ID"
+  done
   [[ ! -e "$RAN" ]]
 }
 
