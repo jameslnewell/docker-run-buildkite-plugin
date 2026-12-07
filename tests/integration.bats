@@ -4,12 +4,15 @@ setup() {
   export PLUGIN_PATH="${BATS_TEST_DIRNAME}/.."
   export BUILDKITE_JOB_ID="docker-run-test-$$"
   export BUILDKITE_PLUGIN_DOCKER_RUN_IMAGE="busybox:latest"
+  # The agent's settings for running the step's command, if run inside a job.
+  unset BUILDKITE_COMMAND BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS BUILDKITE_PLUGINS
 }
 
 teardown() {
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}" 2>/dev/null || true
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-pre-command" 2>/dev/null || true
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-post-command" 2>/dev/null || true
+  rm -f "/tmp/docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}.step-command"
 
   # A container that wrote through the mounted checkout leaves root's files in
   # it on a daemon without user-namespace remapping, and bats could not then
@@ -91,7 +94,7 @@ skip_if_no_docker() {
 
   # The step keeps its own command; both plugin runs live in the same job, so
   # they would clash if the container name were keyed on the job alone.
-  export BUILDKITE_COMMAND="echo the step's own command"
+  export BUILDKITE_COMMAND="printf '%s-%s\\n' step ran"
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="echo"
 
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
@@ -100,7 +103,18 @@ skip_if_no_docker() {
   [[ $status -eq 0 ]]
   [[ "$output" == *"before"* ]]
 
+  # The agent runs each entry's command hook in place of its default command
+  # phase, so the first entry runs the step's command and the second does not.
+  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#main":{"hook":"pre-command"}},{"jameslnewell/docker-run#main":{"hook":"post-command"}}]'
+  run bash "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"step-ran"* ]]
+
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command"
+  run bash "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" != *"step-ran"* ]]
+
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="after"
   run bash "$PLUGIN_PATH/hooks/post-command"
   [[ $status -eq 0 ]]

@@ -105,3 +105,16 @@ teardown() {
 
   assert_success
 }
+
+@test "Removes the marker left by the entry that ran the step's command" {
+  marker_file="/tmp/docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}.step-command"
+  touch "$marker_file"
+
+  stub docker \
+    "rm -f docker-run-buildkite-plugin-test-job-id : true"
+
+  run "$PLUGIN_DIR/hooks/pre-exit"
+
+  assert_success
+  [[ ! -e "$marker_file" ]]
+}

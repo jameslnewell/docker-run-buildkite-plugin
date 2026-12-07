@@ -35,7 +35,9 @@ Options not defined in the Compose spec follow either the Docker CLI's naming or
 
 Array options are read with `plugin_read_list_into_result` in [`lib/shared.bash`](./lib/shared.bash), which reads the `_0`, `_1`, … indexed variables the agent exports for YAML arrays, falls back to the unindexed variable for scalars, and returns non-zero when the option is unset. It appends into the global `result` array — like the official [`docker`](https://github.com/buildkite-plugins/docker-buildkite-plugin) plugin's helper of the same name — rather than printing values for `mapfile` to re-read, because an item may itself contain newlines (a whole shell script passed as one `command:` entry) and a newline-delimited round-trip would split it into one argv entry per line.
 
-Every hook file is a router: `hooks/<phase>` exits immediately unless the `hook` option selects that phase, then sources [`lib/run.bash`](./lib/run.bash), which does the actual work for all three. Adding a phase means adding a router and extending the `hook` enum — the run logic branches only on `command` versus the rest.
+Every hook file is a router: `hooks/<phase>` fails on a `hook` value outside the enum, exits unless the `hook` option selects that phase, then sources [`lib/run.bash`](./lib/run.bash), which does the actual work for all three. Adding a phase means adding a router and extending the `hook` enum — the run logic branches only on `command` versus the rest.
+
+`hooks/command` is the exception. A plugin's command hook replaces the agent's default command phase, so when `hook` selects another phase it can't simply exit: it sources [`lib/step-command.bash`](./lib/step-command.bash), which runs the step's command on the agent the way that phase does (`defaultCommandPhase` in the agent's `internal/job/executor.go`). It reads `BUILDKITE_PLUGINS` to see whether another docker-run entry uses `hook: command`, and leaves a marker in `/tmp`, removed by `pre-exit`, so that only the first `pre-command` or `post-command` entry runs the command.
 
 ## Testing
 
@@ -57,7 +59,7 @@ git clone https://github.com/buildkite-plugins/bats-mock "$(brew --prefix)/lib/b
 Unit tests (no Docker required):
 
 ```bash
-PATH="$(brew --prefix)/bin:$PATH" BATS_LIB_PATH="$(brew --prefix)/lib" bats tests/command.bats tests/copy-out.bats tests/pre-command.bats tests/pre-exit.bats
+PATH="$(brew --prefix)/bin:$PATH" BATS_LIB_PATH="$(brew --prefix)/lib" bats tests/command.bats tests/copy-out.bats tests/post-command.bats tests/pre-command.bats tests/pre-exit.bats tests/step-command.bats
 ```
 
 Integration tests (requires Docker):

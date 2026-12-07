@@ -8,6 +8,7 @@ Each phase (pull, create, run) is a separate log group in Buildkite, so it's eas
 
 - The `docker` CLI available to the Buildkite agent. The plugin only uses `docker pull`, `docker create`, `docker start` and `docker rm`, plus `docker container inspect` and `docker cp` when `copy-out` is set.
 - `propagate-buildkite-agent` additionally requires the agent socket at `/run/buildkite-agent/buildkite-agent.sock`.
+- `jq` on the agent for a step with a `hook: pre-command` or `hook: post-command` entry whose plugins mention `docker` more than once (listing the plugin twice, or a `docker:cli` image, say), when the step has its own `command` or the agent uses `strict-single-hooks`. See [The step's command under pre-command and post-command](#the-steps-command-under-pre-command-and-post-command).
 
 ## Usage
 
@@ -141,18 +142,18 @@ steps:
 
 `copy-out` is not in older releases, so pin one that includes it. See [Copying output out of the container](#copying-output-out-of-the-container).
 
-Bracket the step's own command with setup and teardown by listing the plugin twice — `hook: pre-command` runs before the step, `hook: post-command` after it. In both modes the plugin only runs its own `command`, so the step keeps its command:
+Bracket the step's own command with setup and teardown by listing the plugin twice — `hook: pre-command` runs before the step, `hook: post-command` after it. In both modes the container runs only the plugin's own `command`, and the step's command runs on the agent, as it would without the plugin. See [The step's command under pre-command and post-command](#the-steps-command-under-pre-command-and-post-command):
 
 ```yaml
 steps:
   - command: npm test
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           hook: pre-command
           image: amazon/aws-cli:latest
           propagate-aws: true
           command: ["s3", "cp", "s3://my-bucket/.env", ".env"]
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           hook: post-command
           image: amazon/aws-cli:latest
           propagate-aws: true
@@ -161,27 +162,31 @@ steps:
 
 `post-command` runs whether the step's command passed or failed, which is what you want for collecting reports — but it means a teardown that can't cope with a failed step needs to check for itself. With `propagate-buildkite-environment: true` the container gets `BUILDKITE_COMMAND_EXIT_STATUS` to branch on.
 
-`pre-command` also works when the command hook belongs to another plugin — for example fetching secrets before a `docker-compose-run` step:
+Releases up to v0.19.0 skipped the step's command in these modes, and the step passed without running it, so pin v0.20.0 or later.
+
+`pre-command` also works when the command hook belongs to another plugin — for example fetching secrets before a `docker-compose-run` step. The step has no `command` of its own, so this plugin runs nothing extra, and `docker-compose-run` is listed first so that its command hook is the one an agent with `strict-single-hooks` keeps. Every `pre-command` hook still runs before any command hook, whatever the order:
 
 ```yaml
 steps:
   - plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-compose-run#v0.14.1:
+          service: test
+          command: ["npm", "test"]
+      - jameslnewell/docker-run#v0.20.0:
           hook: pre-command
           image: amazon/aws-cli:latest
           propagate-aws: true
           command: ["s3", "cp", "s3://my-bucket/.env", ".env"]
-      - jameslnewell/docker-compose-run#v0.14.1:
-          service: test
-          command: ["npm", "test"]
 ```
+
+A step can also list the plugin with `hook: pre-command` for setup and again with the default `hook: command` to run the step's command in a container. The `hook: command` entry runs the step's command, and only in its container.
 
 ## Configuration
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `image` | string | — | **Required.** Docker image to run. |
-| `command` | array | — | Argv passed as the container CMD. Each array item is one token, and an item may span multiple lines. Not wrapped in a shell unless `shell` names one. Cannot be combined with the step's `command` — except under `hook: pre-command` or `hook: post-command`, where the step's command is not the plugin's to run. |
+| `command` | array | — | Argv passed as the container CMD. Each array item is one token, and an item may span multiple lines. Not wrapped in a shell unless `shell` names one. Cannot be combined with the step's `command` — except under `hook: pre-command` or `hook: post-command`, where the step's command never runs in this entry's container. |
 | `shell` | array or boolean | `["/bin/sh", "-e", "-c"]` for the step's command; none for the plugin's `command` | Shell to wrap the command in. Setting it explicitly wraps the plugin's `command` too, which is how a multi-line script is run. Set to `false` to pass the step's command through unwrapped. |
 | `workdir` | string | `/workdir` when `mount-checkout` is enabled, otherwise the image's | Working directory inside the container. |
 | `entrypoint` | string | — | Override the image's `ENTRYPOINT`. Any value — including `""` — suppresses the *default* shell wrapping; setting `shell` explicitly turns it back on. Matches the official `docker` plugin. Use `""` to clear an image's entrypoint while passing `command` args directly. |
@@ -196,7 +201,7 @@ steps:
 | `propagate-aws` | boolean | `false` | Propagate `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. |
 | `propagate-buildkite-agent` | boolean | `false` | Mount the Buildkite agent socket and propagate `BUILDKITE_AGENT_ACCESS_TOKEN`, so the container can run `buildkite-agent` commands. |
 | `propagate-buildkite-environment` | boolean | `false` | Propagate `CI`, `BUILDKITE` and every `BUILDKITE_*` variable from the agent. |
-| `hook` | `command`, `pre-command` or `post-command` | `command` | Buildkite hook phase to run in. Use `pre-command` to run as setup before the main command hook, or `post-command` to run as teardown after it. Both collapse their log groups so they stay out of the way, and both run only the plugin's `command`. |
+| `hook` | `command`, `pre-command` or `post-command` | `command` | Buildkite hook phase to run in. Use `pre-command` to run as setup before the main command hook, or `post-command` to run as teardown after it. Both collapse their log groups so they stay out of the way, and both run only the plugin's `command` in the container. The step's own command still runs once: on the agent, or in the container of a docker-run entry with `hook: command` on the same step; see [The step's command under pre-command and post-command](#the-steps-command-under-pre-command-and-post-command). |
 
 `additionalProperties` is disabled, so an unrecognised or misspelled option fails validation rather than being silently ignored.
 
@@ -295,7 +300,22 @@ The plugin fails the step, rather than silently picking one, when the configurat
 - `shell` is set as an array while `entrypoint` is also set, since `entrypoint` suppresses shell wrapping.
 - `propagate-docker: true` is set alongside `propagate-docker-daemon` or `propagate-docker-config`.
 
-The first of those does not apply to `hook: pre-command` or `hook: post-command`. There the step's command belongs to the command hook — the agent's, or another plugin's — so it is never a candidate for the container's command and cannot conflict with the plugin's `command`. A `pre-command` or `post-command` entry with no plugin `command` runs the image's own `CMD`.
+The first of those does not apply to `hook: pre-command` or `hook: post-command`. There the step's command runs on the agent, as the next section describes, so it is never a candidate for the container's command and cannot conflict with the plugin's `command`. A `pre-command` or `post-command` entry with no plugin `command` runs the image's own `CMD`.
+
+### The step's command under pre-command and post-command
+
+Buildkite lets a plugin's `command` hook take the place of the agent's default command phase, and this plugin has a `command` hook whatever `hook` is set to. So under `hook: pre-command` or `hook: post-command` that hook does what the default command phase would have done: it runs `BUILDKITE_COMMAND` on the agent, not in a container. It hands the command, multi-line or not, to the agent's shell (`BUILDKITE_SHELL`, `/bin/bash -e -c` by default), or runs it as `./<script>` when it names a script in the checkout. It follows `--no-command-eval`, and exits with the command's status. A step with no `command` runs nothing. A repository or agent `command` hook, which the agent would have run in place of its default phase, is not run.
+
+When a step lists the plugin more than once, the step's command still runs at most once:
+
+- If any docker-run entry on the step uses `hook: command`, set or by default, that entry runs the step's command in its container, and the `pre-command` and `post-command` entries run nothing on the agent.
+- Otherwise the first `pre-command` or `post-command` entry runs it on the agent, and the later ones skip it.
+
+The plugin tells its entries apart by reading `BUILDKITE_PLUGINS`, the agent's list of every plugin on the step with its configuration, with `jq`. Without `jq` it can only tell that a step whose plugins mention `docker` once has a single entry. Any other step fails rather than guess, when it has a `command` or the agent uses `strict-single-hooks`.
+
+Other plugins with a `command` hook of their own, such as `docker-compose-run` or `docker`, can't be detected. A step with a `command` that lists one of them alongside a `pre-command` or `post-command` docker-run entry runs its command twice: on the agent from this plugin, and wherever the other plugin runs it. Give the other plugin its command through its own options instead, so that the step has no `command`, as the `docker-compose-run` example above does.
+
+An agent with `strict-single-hooks` runs only the first plugin's `command` hook and ignores the rest. List the plugin that runs the step's command, whether a `hook: command` docker-run entry or another plugin, before any `pre-command` or `post-command` docker-run entry. The plugin fails the step when a `pre-command` or `post-command` entry is listed before a `hook: command` one, because that entry would never run.
 
 ### Migrating from `propagate-docker`
 

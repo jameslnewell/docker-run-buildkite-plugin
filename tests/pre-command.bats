@@ -11,6 +11,8 @@ setup() {
   export BUILDKITE_JOB_ID="test-job-id"
   export BUILDKITE_PLUGIN_DOCKER_RUN_IMAGE="ubuntu:24.04"
   export BUILDKITE_PLUGIN_DOCKER_RUN_MOUNT_CHECKOUT="false"
+  # hooks/command runs the step's command under pre-command and post-command.
+  unset BUILDKITE_COMMAND BUILDKITE_PLUGINS BUILDKITE_STRICT_SINGLE_HOOKS
 }
 
 teardown() {
@@ -19,7 +21,7 @@ teardown() {
 
 # --- hook routing ---
 
-@test "hooks/command no-ops when hook is pre-command" {
+@test "hooks/command no-ops when hook is pre-command and the step has no command" {
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
 
   run "$PLUGIN_DIR/hooks/command"
