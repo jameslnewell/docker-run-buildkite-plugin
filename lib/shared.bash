@@ -29,12 +29,6 @@ plugin_check_hook() {
   esac
 }
 
-# Marks that a docker-run entry has run the step's command on the agent, so a
-# later entry on the same step does not run it again. Removed by pre-exit.
-plugin_step_command_marker() {
-  printf '%s\n' "/tmp/docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}.step-command"
-}
-
 # Reads a plugin array option into the global `result` array, returning non-zero
 # when the option is unset so callers can branch on it. Named after (and behaving
 # like) plugin_read_list_into_result in the official buildkite docker plugin.

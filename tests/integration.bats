@@ -4,15 +4,16 @@ setup() {
   export PLUGIN_PATH="${BATS_TEST_DIRNAME}/.."
   export BUILDKITE_JOB_ID="docker-run-test-$$"
   export BUILDKITE_PLUGIN_DOCKER_RUN_IMAGE="busybox:latest"
-  # The agent's settings for running the step's command, if run inside a job.
-  unset BUILDKITE_COMMAND BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS BUILDKITE_PLUGINS
+  # The agent's settings for running the step's command, and what earlier
+  # docker-run entries export, in case the suite runs inside a job.
+  unset BUILDKITE_COMMAND BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS
+  unset DOCKER_RUN_PLUGIN_COMMAND_ENTRY DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND
 }
 
 teardown() {
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}" 2>/dev/null || true
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-pre-command" 2>/dev/null || true
   docker rm -f "docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-post-command" 2>/dev/null || true
-  rm -f "/tmp/docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}.step-command"
 
   # A container that wrote through the mounted checkout leaves root's files in
   # it on a daemon without user-namespace remapping, and bats could not then
@@ -25,6 +26,23 @@ teardown() {
 skip_if_no_docker() {
   if ! command -v docker &>/dev/null; then
     skip "Docker is not available"
+  fi
+}
+
+# Runs a hook the way the agent does: sources it in a wrapper that records what
+# it exports, then passes that on to the hooks after it (runWrappedShellScriptHook
+# in buildkite/agent's internal/job/executor.go). As under the agent, a hook
+# that exits early passes nothing on.
+run_hook() {
+  local env_file="${BATS_TEST_TMPDIR}/hook.env"
+  rm -f "$env_file"
+  # shellcheck disable=SC2016
+  run bash -c '. "$1"; status=$?; { env | grep "^DOCKER_RUN_PLUGIN_" || true; } > "$2"; exit "$status"' _ "$1" "$env_file"
+  if [[ -f "$env_file" ]]; then
+    local name value
+    while IFS='=' read -r name value; do
+      export "${name}=${value}"
+    done < "$env_file"
   fi
 }
 
@@ -97,28 +115,49 @@ skip_if_no_docker() {
   export BUILDKITE_COMMAND="printf '%s-%s\\n' step ran"
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="echo"
 
+  # The agent runs every entry's pre-command hook, then every entry's command
+  # hook in place of its default command phase, then every post-command hook.
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="before"
-  run bash "$PLUGIN_PATH/hooks/pre-command"
+  run_hook "$PLUGIN_PATH/hooks/pre-command"
   [[ $status -eq 0 ]]
   [[ "$output" == *"before"* ]]
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
 
-  # The agent runs each entry's command hook in place of its default command
-  # phase, so the first entry runs the step's command and the second does not.
-  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#main":{"hook":"pre-command"}},{"jameslnewell/docker-run#main":{"hook":"post-command"}}]'
-  run bash "$PLUGIN_PATH/hooks/command"
+  # The first entry runs the step's command and the second does not.
+  run_hook "$PLUGIN_PATH/hooks/command"
   [[ $status -eq 0 ]]
   [[ "$output" == *"step-ran"* ]]
-
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command"
-  run bash "$PLUGIN_PATH/hooks/command"
+  run_hook "$PLUGIN_PATH/hooks/command"
   [[ $status -eq 0 ]]
   [[ "$output" != *"step-ran"* ]]
 
   export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="after"
-  run bash "$PLUGIN_PATH/hooks/post-command"
+  run_hook "$PLUGIN_PATH/hooks/post-command"
   [[ $status -eq 0 ]]
   [[ "$output" == *"after"* ]]
+}
+
+@test "integration: a pre-command run before a command run leaves the step's command to the container" {
+  skip_if_no_docker
+
+  export BUILDKITE_COMMAND="echo step-ran-in-\$(hostname)"
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="true" \
+    run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
+  run_hook "$PLUGIN_PATH/hooks/pre-command"
+  [[ $status -eq 0 ]]
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" != *"step-ran"* ]]
+  run_hook "$PLUGIN_PATH/hooks/command"
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"step-ran-in-"* ]]
+  [[ "$output" != *"step-ran-in-$(hostname)"* ]]
 }
 
 @test "integration: handles command failure gracefully" {

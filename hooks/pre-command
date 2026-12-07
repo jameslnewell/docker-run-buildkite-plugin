@@ -3,5 +3,15 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${DIR}/../lib/shared.bash"
 plugin_check_hook
-[[ "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" != "pre-command" ]] && exit 0
-source "${DIR}/../lib/run.bash"
+case "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" in
+  pre-command)
+    source "${DIR}/../lib/run.bash"
+    ;;
+  command)
+    # Tells the step's other docker-run entries that this one runs the step's
+    # command (see lib/step-command.bash). The agent sources this hook and
+    # passes on what it exports, but drops it if the hook calls exit, so this
+    # must fall through to the end.
+    export DOCKER_RUN_PLUGIN_COMMAND_ENTRY=true
+    ;;
+esac

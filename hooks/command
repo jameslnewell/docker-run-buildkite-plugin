@@ -8,7 +8,9 @@ if [[ "${BUILDKITE_PLUGIN_DOCKER_RUN_HOOK:-command}" == "command" ]]; then
 else
   # A plugin's command hook replaces the agent's default command phase, and
   # this file exists whatever `hook` says. Under pre-command and post-command
-  # it stands in for that phase, so the step's own command still runs.
+  # it stands in for that phase, so the step's own command still runs. On
+  # success this must fall through to the end, not exit: the agent sources the
+  # hook and drops what it exports if it exits.
   source "${DIR}/../lib/step-command.bash"
   plugin_step_command
 fi

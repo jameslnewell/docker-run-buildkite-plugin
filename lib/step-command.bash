@@ -1,59 +1,5 @@
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shared.bash"
 
-# Matches a plugin the way the agent names it (Plugin.Name in buildkite/agent's
-# agent/plugin/plugin.go), which is also how it picks the
-# BUILDKITE_PLUGIN_DOCKER_RUN_ prefix. So an entry whose config reaches this
-# plugin counts whatever its form: a shorthand, a full URL, any ref, or a
-# vendored path. Unlike the agent, it does not decode a percent-encoded path.
-_PLUGIN_COUNT_COMMAND_ENTRIES='
-def plugin_name:
-  sub("#.*$"; "") | sub("\\?.*$"; "") | sub("^[A-Za-z][A-Za-z0-9+.-]*://"; "")
-  | gsub("\\\\"; "/") | sub("/+$"; "") | split("/") | last
-  | sub("^\\.+"; "") | ascii_downcase | gsub("\\s+"; " ") | gsub("[^a-z0-9]"; "-")
-  | gsub("-buildkite-plugin-git"; "") | gsub("-buildkite-plugin"; "");
-[ .[]
-  | if type == "string" then {(.): null} else . end
-  | to_entries[]
-  | select(.key | plugin_name == "docker-run")
-  # The value hooks/command routes on: the agent upper-cases config keys into
-  # env names, so `Hook` counts too; it exports strings, numbers and booleans
-  # as text, and nothing at all for a list, a map or null. Unset or empty means
-  # `command`.
-  | (if (.value | type) == "object"
-     then .value | to_entries | map(select(.key | ascii_downcase == "hook")) | first | .value
-     else null end)
-  | if . == null or . == "" or type == "array" or type == "object" then "command" else tostring end
-  | select(. == "command")
-] | length
-'
-
-# Succeeds when a docker-run entry on the step has `hook: command`, explicitly
-# or by default. BUILDKITE_PLUGINS lists every plugin on the step with its
-# config.
-plugin_has_command_entry() {
-  local plugins="${BUILDKITE_PLUGINS:-}"
-  local mentions count
-
-  [[ -n "$plugins" ]] || return 1
-
-  if ! command -v jq >/dev/null 2>&1; then
-    # Every docker-run entry's location says docker, whatever its case, and
-    # this entry is one of them. So a single mention means there is no other
-    # entry, and the common case, one entry, works without jq. Telling more
-    # apart needs jq: matching JSON with patterns is how a second entry slips
-    # through and the command runs twice.
-    mentions="$(tr '\n' ' ' <<<"$plugins" | grep -o -i 'docker' | grep -c . || true)"
-    [[ "$mentions" -gt 1 ]] || return 1
-    echo "+++ Error: The docker-run plugin needs jq on the agent to tell which of a step's docker-run entries runs the step's command."
-    exit 1
-  fi
-  if ! count="$(jq -r "$_PLUGIN_COUNT_COMMAND_ENTRIES" <<<"$plugins")"; then
-    echo "+++ Error: The docker-run plugin could not read BUILDKITE_PLUGINS to tell which of a step's docker-run entries runs the step's command."
-    exit 1
-  fi
-  [[ "$count" -gt 0 ]]
-}
-
 # Runs the step's own command on the agent, as the agent's default command
 # phase would have, because this plugin's command hook has replaced it. Follows
 # defaultCommandPhase in buildkite/agent's internal/job/executor.go: the command
@@ -61,6 +7,12 @@ plugin_has_command_entry() {
 # names a script in the checkout, which is run as `./<script>`. Returns the
 # command's exit status. A repository or agent `command` hook, which the agent
 # would have preferred to its default phase, is not run.
+#
+# Only one of a step's docker-run entries runs the step's command. The agent
+# passes what a hook exports on to the hooks after it, and runs every entry's
+# pre-command hook before any command hook. So a `hook: command` entry
+# announces itself from its pre-command hook (see hooks/pre-command), and the
+# entry that runs the command here tells the entries after it that it has.
 plugin_step_command() {
   # The default phase trims the command before deciding there is none. It then
   # fails the job, but a step with no command of its own is how this plugin's
@@ -68,31 +20,27 @@ plugin_step_command() {
   # hook, so there is nothing to do.
   local has_step_command=true
   [[ -n "${BUILDKITE_COMMAND:-}" && -n "${BUILDKITE_COMMAND//[[:space:]]/}" ]] || has_step_command=false
-  local strict="${BUILDKITE_STRICT_SINGLE_HOOKS:-false}"
 
-  [[ "$has_step_command" == "true" || "$strict" == "true" ]] || return 0
-
-  if plugin_has_command_entry; then
+  if [[ -n "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" ]]; then
     # Strict single hooks runs only the first plugin's command hook. This one
     # is running, so the `hook: command` entry never will, even when the step
     # has no command and that entry would have run the plugin's own.
-    if [[ "$strict" == "true" ]]; then
+    if [[ "${BUILDKITE_STRICT_SINGLE_HOOKS:-false}" == "true" ]]; then
       echo "+++ Error: The agent runs only the first plugin's command hook (strict-single-hooks), so the docker-run entry with hook: command would never run. List it before any docker-run entry with hook: pre-command or hook: post-command."
       exit 1
     fi
-    echo "The docker-run entry with hook: command runs the step's command."
+    if [[ "$has_step_command" == "true" ]]; then
+      echo "The docker-run entry with hook: command runs the step's command."
+    fi
     return 0
   fi
 
   [[ "$has_step_command" == "true" ]] || return 0
 
-  local marker
-  marker="$(plugin_step_command_marker)"
-  if [[ -e "$marker" ]]; then
+  if [[ -n "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" ]]; then
     echo "An earlier docker-run entry ran the step's command."
     return 0
   fi
-  touch "$marker"
 
   # The agent splits this with shellwords, which also honours quotes. A shell
   # whose path needs quoting is not supported here.
@@ -145,5 +93,8 @@ plugin_step_command() {
     done < <(compgen -e)
     exec "${interpreter[@]}" "$command_to_run"
   ) || status=$?
+  # Reaches later entries only if this hook passes: the agent stops running
+  # command hooks at the first that fails.
+  export DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND=true
   return "$status"
 }

@@ -24,5 +24,3 @@ if [[ -f "$TMPDIR_FILE" ]]; then
   rm -rf "$DOCKER_RUN_TMPDIR"
   rm -f "$TMPDIR_FILE"
 fi
-
-rm -f "$(plugin_step_command_marker)"

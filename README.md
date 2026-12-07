@@ -8,7 +8,6 @@ Each phase (pull, create, run) is a separate log group in Buildkite, so it's eas
 
 - The `docker` CLI available to the Buildkite agent. The plugin only uses `docker pull`, `docker create`, `docker start` and `docker rm`, plus `docker container inspect` and `docker cp` when `copy-out` is set.
 - `propagate-buildkite-agent` additionally requires the agent socket at `/run/buildkite-agent/buildkite-agent.sock`.
-- `jq` on the agent for a step with a `hook: pre-command` or `hook: post-command` entry whose plugins mention `docker` more than once (listing the plugin twice, or a `docker:cli` image, say), when the step has its own `command` or the agent uses `strict-single-hooks`. See [The step's command under pre-command and post-command](#the-steps-command-under-pre-command-and-post-command).
 
 ## Usage
 
@@ -18,7 +17,7 @@ Run the step's command inside an image. By default the checkout is mounted at `/
 steps:
   - command: make test
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: node:20
           environment:
             - CI=true
@@ -29,7 +28,7 @@ Run a command defined by the plugin instead of the step. Each array item is one 
 ```yaml
 steps:
   - plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: ubuntu:24.04
           command:
             - bash
@@ -42,7 +41,7 @@ A single array item may span multiple lines, so a whole script can be handed to 
 ```yaml
 steps:
   - plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: hashicorp/terraform:1.15
           shell: ["/bin/sh", "-ec"]
           command:
@@ -60,7 +59,7 @@ Keep the container's `node_modules` out of the mounted checkout with an anonymou
 steps:
   - command: npm ci && npm test
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: node:20
           volumes:
             - /workdir/node_modules
@@ -72,7 +71,7 @@ Build and push images from inside the container. `propagate-docker-daemon` hands
 steps:
   - command: ./scripts/build-and-push.sh
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: docker:27
           propagate-docker-daemon: true
           propagate-docker-config: true
@@ -84,7 +83,7 @@ Ask for only the half the step uses. A step that builds an image and hands it to
 steps:
   - command: docker build -t app:$BUILDKITE_BUILD_NUMBER .
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: docker:27
           propagate-docker-daemon: true
 ```
@@ -94,7 +93,7 @@ And a tool that copies image tags between registries — `crane`, `skopeo`, `reg
 ```yaml
 steps:
   - plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: gcr.io/go-containerregistry/crane:v0.22.0
           command: ["copy", "my-registry/app:build-42", "my-registry/app:v1.2.3"]
           propagate-docker-config: true
@@ -108,7 +107,7 @@ Clone private repositories by propagating the agent's SSH agent:
 steps:
   - command: npm ci
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: node:20
           propagate-ssh-agent: true
 ```
@@ -118,7 +117,7 @@ Pass credentials to a step that talks to AWS. The image's `aws` entrypoint is le
 ```yaml
 steps:
   - plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: amazon/aws-cli:latest
           command: ["ecr", "get-login-password"]
           propagate-aws: true
@@ -130,7 +129,7 @@ Copy what the command wrote out of the container, for a later plugin to upload. 
 steps:
   - command: npm test -- --coverage
     plugins:
-      - jameslnewell/docker-run#v0.18.0:
+      - jameslnewell/docker-run#v0.20.0:
           image: my-registry/app:build-42
           # the app is baked into the image, so there is no checkout to write into
           mount-checkout: false
@@ -311,7 +310,7 @@ When a step lists the plugin more than once, the step's command still runs at mo
 - If any docker-run entry on the step uses `hook: command`, set or by default, that entry runs the step's command in its container, and the `pre-command` and `post-command` entries run nothing on the agent.
 - Otherwise the first `pre-command` or `post-command` entry runs it on the agent, and the later ones skip it.
 
-The plugin tells its entries apart by reading `BUILDKITE_PLUGINS`, the agent's list of every plugin on the step with its configuration, with `jq`. Without `jq` it can only tell that a step whose plugins mention `docker` once has a single entry. Any other step fails rather than guess, when it has a `command` or the agent uses `strict-single-hooks`.
+The agent runs every plugin's `pre-command` hook before any `command` hook, and passes the environment variables a hook exports on to the hooks after it. So a `hook: command` entry exports `DOCKER_RUN_PLUGIN_COMMAND_ENTRY` from its `pre-command` hook, and the entry that runs the step's command on the agent exports `DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND`. The other entries see these and skip the command. Releases before v0.20.0 don't export them, so give every docker-run entry on a step the same version.
 
 Other plugins with a `command` hook of their own, such as `docker-compose-run` or `docker`, can't be detected. A step with a `command` that lists one of them alongside a `pre-command` or `post-command` docker-run entry runs its command twice: on the agent from this plugin, and wherever the other plugin runs it. Give the other plugin its command through its own options instead, so that the step has no `command`, as the `docker-compose-run` example above does.
 

@@ -11,12 +11,13 @@ setup() {
   # Absolute, because the tests below run from a scratch checkout.
   PLUGIN_DIR="$(cd "${PLUGIN_DIR:-.}" && pwd)"
   export PLUGIN_DIR
-  # The marker that stops a second entry running the command is keyed on the
-  # job, so each test gets a job of its own.
-  export BUILDKITE_JOB_ID="test-job-id-${BATS_TEST_NUMBER}-$$"
+  export BUILDKITE_JOB_ID="test-job-id"
   export BUILDKITE_PLUGIN_DOCKER_RUN_IMAGE="ubuntu:24.04"
   export BUILDKITE_PLUGIN_DOCKER_RUN_MOUNT_CHECKOUT="false"
-  unset BUILDKITE_COMMAND BUILDKITE_PLUGINS BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS
+  # The agent's settings for running the step's command, and what earlier
+  # docker-run entries export, in case the suite runs inside a job.
+  unset BUILDKITE_COMMAND BUILDKITE_SHELL BUILDKITE_COMMAND_EVAL BUILDKITE_STRICT_SINGLE_HOOKS
+  unset DOCKER_RUN_PLUGIN_COMMAND_ENTRY DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND
 
   RAN="${BATS_TEST_TMPDIR}/ran"
   cd "$BATS_TEST_TMPDIR"
@@ -24,7 +25,23 @@ setup() {
 
 teardown() {
   unstub docker 2>/dev/null || true
-  rm -f "/tmp/docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}.step-command"
+}
+
+# Runs a hook the way the agent does: sources it in a wrapper that records what
+# it exports, then passes that on to the hooks after it (runWrappedShellScriptHook
+# in buildkite/agent's internal/job/executor.go). As under the agent, a hook
+# that exits early passes nothing on.
+run_hook() {
+  local env_file="${BATS_TEST_TMPDIR}/hook.env"
+  rm -f "$env_file"
+  # shellcheck disable=SC2016
+  run bash -c '. "$1"; status=$?; { env | grep "^DOCKER_RUN_PLUGIN_" || true; } > "$2"; exit "$status"' _ "$1" "$env_file"
+  if [[ -f "$env_file" ]]; then
+    local name value
+    while IFS='=' read -r name value; do
+      export "${name}=${value}"
+    done < "$env_file"
+  fi
 }
 
 # --- runs the step's command on the agent ---
@@ -167,92 +184,6 @@ teardown() {
   [[ ! -e "$RAN" ]]
 }
 
-# --- more than one docker-run entry ---
-
-@test "pre-command and post-command entries run the step's command once" {
-  export BUILDKITE_PLUGINS='[{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"post-command"}}]'
-  export BUILDKITE_COMMAND="echo ran >> ${RAN}"
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-  assert_output --partial "An earlier docker-run entry ran the step's command."
-
-  [[ "$(wc -l < "$RAN")" -eq 1 ]]
-}
-
-@test "pre-command alongside a command entry leaves the step's command to the container" {
-  export BUILDKITE_PLUGINS='[{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04"}}]'
-  export BUILDKITE_COMMAND="touch ${RAN}"
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-  assert_output "The docker-run entry with hook: command runs the step's command."
-  [[ ! -e "$RAN" ]]
-
-  stub docker \
-    "pull ubuntu:24.04 : true" \
-    "create --name docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} --tty ubuntu:24.04 /bin/sh -e -c \"touch ${RAN}\" : true" \
-    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} : true"
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-  [[ ! -e "$RAN" ]]
-}
-
-@test "post-command alongside a command entry leaves the step's command to the container" {
-  export BUILDKITE_PLUGINS='[{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"command"}},{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"post-command"}}]'
-  export BUILDKITE_COMMAND="touch ${RAN}"
-
-  stub docker \
-    "pull ubuntu:24.04 : true" \
-    "create --name docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} --tty ubuntu:24.04 /bin/sh -e -c \"touch ${RAN}\" : true" \
-    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} : true"
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-
-  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run "$PLUGIN_DIR/hooks/command"
-  assert_success
-  assert_output "The docker-run entry with hook: command runs the step's command."
-  [[ ! -e "$RAN" ]]
-}
-
-@test "a command entry is recognised whatever form the plugin is given in" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_COMMAND="touch ${RAN}"
-  local pre='{"image":"ubuntu:24.04","hook":"pre-command"}'
-  local forms=(
-    "[{\"jameslnewell/docker-run#v0.20.0\":${pre}},{\"jameslnewell/docker-run#v0.20.0\":{\"image\":\"ubuntu:24.04\"}}]"
-    "[{\"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0\":${pre}},\"https://github.com/jameslnewell/docker-run-buildkite-plugin.git#main\"]"
-    "[{\"./.buildkite/plugins/docker_run\":${pre}},{\"./.buildkite/plugins/Docker.Run/\":{}}]"
-    "[{\"ssh://git@github.com/jameslnewell/docker-run-buildkite-plugin.git#abc123\":${pre}},{\"./.buildkite/plugins/docker-run\":null}]"
-    "[{\"jameslnewell/docker-run#v0.20.0\":${pre}},{\"./plugins/docker  run\":{}}]"
-    # An empty hook routes to command, as an unset one does.
-    "[{\"jameslnewell/docker-run#v0.20.0\":${pre}},{\"jameslnewell/docker-run#v0.20.0\":{\"hook\":\"\"}}]"
-  )
-
-  for form in "${forms[@]}"; do
-    BUILDKITE_PLUGINS="$form" run "$PLUGIN_DIR/hooks/command"
-    assert_success
-    assert_output "The docker-run entry with hook: command runs the step's command."
-  done
-  [[ ! -e "$RAN" ]]
-}
-
-@test "a hook key in any case is read, as the agent reads it" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#v0.20.0":{"image":"a","Hook":"pre-command"}},{"jameslnewell/docker-run#v0.20.0":{"image":"b","HOOK":"post-command"}}]'
-  export BUILDKITE_COMMAND="touch ${RAN}"
-
-  run "$PLUGIN_DIR/hooks/command"
-
-  assert_success
-  [[ -e "$RAN" ]]
-}
-
 @test "an unknown hook value fails rather than skip the entry" {
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="precommand"
   export BUILDKITE_COMMAND="touch ${RAN}"
@@ -264,91 +195,128 @@ teardown() {
   [[ ! -e "$RAN" ]]
 }
 
-@test "another plugin's entry is not mistaken for a docker-run command entry" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  # Mentions docker-run more than once, so the entries have to be read.
-  export BUILDKITE_PLUGINS='[{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"github.com/jameslnewell/docker-compose-run-buildkite-plugin#v0.14.1":{"service":"docker-run-tests"}}]'
-  export BUILDKITE_COMMAND="touch ${RAN}"
+# --- more than one docker-run entry ---
+#
+# The agent runs every entry's pre-command hook, then every entry's command
+# hook, each with that entry's config, passing on what each hook exports.
 
-  run "$PLUGIN_DIR/hooks/command"
-
-  assert_success
-  [[ -e "$RAN" ]]
-}
-
-@test "strict single hooks fails a pre-command entry listed before a command entry" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_STRICT_SINGLE_HOOKS="true"
-  export BUILDKITE_PLUGINS='[{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"github.com/jameslnewell/docker-run-buildkite-plugin#v0.20.0":{"image":"ubuntu:24.04","command":["make"]}}]'
-
-  run "$PLUGIN_DIR/hooks/command"
-
-  assert_failure
-  assert_output --partial "strict-single-hooks"
-}
-
-# --- agents without jq ---
-
-# A PATH holding only what the hook needs, so jq is not on it.
-path_without_jq() {
-  local bin="${BATS_TEST_TMPDIR}/bin-without-jq"
-  mkdir -p "$bin"
-  for tool in bash dirname grep touch chmod tr; do
-    ln -sf "$(command -v "$tool")" "${bin}/${tool}"
+@test "a command entry's pre-command hook tells later hooks it runs the step's command" {
+  for hook in "" "command"; do
+    unset DOCKER_RUN_PLUGIN_COMMAND_ENTRY
+    BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="$hook" run_hook "$PLUGIN_DIR/hooks/pre-command"
+    assert_success
+    assert_output ""
+    [[ "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" == "true" ]]
   done
-  printf '%s\n' "$bin"
 }
 
-@test "without jq, a single entry runs the step's command" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}}]'
-  export BUILDKITE_COMMAND="touch ${RAN}"
-
-  PATH="$(path_without_jq)" run "$PLUGIN_DIR/hooks/command"
-
+@test "pre-command and post-command entries' pre-command hooks don't claim the step's command" {
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/pre-command"
   assert_success
-  [[ -e "$RAN" ]]
+
+  stub docker \
+    "pull ubuntu:24.04 : true" \
+    ":: true" \
+    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-pre-command : true"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+  assert_success
+
+  [[ -z "${DOCKER_RUN_PLUGIN_COMMAND_ENTRY:-}" ]]
 }
 
-@test "without jq, a step that lists the plugin more than once fails rather than guess" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_COMMAND="touch ${RAN}"
-  local path
-  path="$(path_without_jq)"
-  local entries=(
-    '[{"jameslnewell/docker-run#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"jameslnewell/docker-run#v0.20.0":{"image":"ubuntu:24.04"}}]'
-    '[{"jameslnewell/docker-run#v0.20.0":{"image":"ubuntu:24.04","hook":"pre-command"}},{"jameslnewell/docker-run#v0.20.0":{"image":"ubuntu:24.04","hook":"post-command"}}]'
-    $'[{"jameslnewell/docker-run#v0.20.0":{"hook":"pre-command"}},\n"./.buildkite/plugins/Docker_Run"]'
-  )
+@test "pre-command and post-command entries run the step's command once" {
+  export BUILDKITE_COMMAND="echo ran >> ${RAN}"
 
-  for entry in "${entries[@]}"; do
-    BUILDKITE_PLUGINS="$entry" PATH="$path" run "$PLUGIN_DIR/hooks/command"
-    assert_failure
-    assert_output --partial "needs jq"
-  done
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
+  [[ "${DOCKER_RUN_PLUGIN_RAN_STEP_COMMAND:-}" == "true" ]]
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
+  assert_output "An earlier docker-run entry ran the step's command."
+
+  [[ "$(wc -l < "$RAN")" -eq 1 ]]
+}
+
+@test "a pre-command entry listed before a command entry leaves the step's command to the container" {
+  export BUILDKITE_COMMAND="touch ${RAN}"
+
+  # The pre-command phase, in order.
+  stub docker \
+    "pull ubuntu:24.04 : true" \
+    ":: true" \
+    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID}-pre-command : true"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+  assert_success
+  unstub docker
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+  assert_success
+
+  # The command phase, in order.
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
+  assert_output "The docker-run entry with hook: command runs the step's command."
+  [[ ! -e "$RAN" ]]
+
+  stub docker \
+    "pull ubuntu:24.04 : true" \
+    "create --name docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} --tty ubuntu:24.04 /bin/sh -e -c \"touch ${RAN}\" : true" \
+    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} : true"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
   [[ ! -e "$RAN" ]]
 }
 
-@test "without jq, strict single hooks fails a step with no command that lists the plugin twice" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_STRICT_SINGLE_HOOKS="true"
-  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#v0.20.0":{"image":"a","hook":"pre-command"}},{"jameslnewell/docker-run#v0.20.0":{"image":"b","command":["make"]}}]'
+@test "a post-command entry listed after a command entry leaves the step's command to the container" {
+  export BUILDKITE_COMMAND="touch ${RAN}"
 
-  PATH="$(path_without_jq)" run "$PLUGIN_DIR/hooks/command"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+  assert_success
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/pre-command"
+  assert_success
 
-  assert_failure
-  assert_output --partial "needs jq"
+  stub docker \
+    "pull ubuntu:24.04 : true" \
+    "create --name docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} --tty ubuntu:24.04 /bin/sh -e -c \"touch ${RAN}\" : true" \
+    "start --attach docker-run-buildkite-plugin-${BUILDKITE_JOB_ID} : true"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="post-command" run_hook "$PLUGIN_DIR/hooks/command"
+  assert_success
+  assert_output "The docker-run entry with hook: command runs the step's command."
+  [[ ! -e "$RAN" ]]
 }
 
-@test "without jq, a single entry with no step command passes under strict single hooks" {
-  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
-  export BUILDKITE_STRICT_SINGLE_HOOKS="true"
-  export BUILDKITE_PLUGINS='[{"jameslnewell/docker-run#v0.20.0":{"image":"a","hook":"pre-command"}}]'
+@test "alongside a command entry, a step with no command runs nothing on the agent" {
+  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="true"
 
-  PATH="$(path_without_jq)" run "$PLUGIN_DIR/hooks/command"
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
 
   assert_success
   assert_output ""
+}
+
+@test "strict single hooks fails a pre-command entry listed before a command entry" {
+  export BUILDKITE_STRICT_SINGLE_HOOKS="true"
+  export DOCKER_RUN_PLUGIN_COMMAND_ENTRY="true"
+
+  # Even when the step has no command: the command entry runs the plugin's own.
+  for command in "make" ""; do
+    BUILDKITE_COMMAND="$command" BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
+    assert_failure
+    assert_output --partial "strict-single-hooks"
+  done
+}
+
+@test "strict single hooks runs the step's command from a lone pre-command entry" {
+  export BUILDKITE_STRICT_SINGLE_HOOKS="true"
+  export BUILDKITE_COMMAND="touch ${RAN}"
+
+  BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run_hook "$PLUGIN_DIR/hooks/command"
+
+  assert_success
+  [[ -e "$RAN" ]]
 }
 
 @test "hooks/command has valid bash syntax" {
