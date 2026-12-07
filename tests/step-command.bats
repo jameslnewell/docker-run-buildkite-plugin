@@ -311,7 +311,7 @@ teardown() {
   export BUILDKITE_JOB_ID=""
   export BUILDKITE_COMMAND="touch ${RAN}"
 
-  for hook in pre-command command; do
+  for hook in pre-command command post-command; do
     BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command" run "$PLUGIN_DIR/hooks/${hook}"
     assert_failure
     assert_output --partial "needs BUILDKITE_JOB_ID"

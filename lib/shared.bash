@@ -19,8 +19,8 @@ plugin_run_name() {
 
 # Fails on a `hook` value no router handles. Every hook would otherwise skip
 # the entry, and the step would pass without it. Also fails without a job ID,
-# which names the containers and keys the markers in lib/step-command.bash,
-# where an empty one would match an unset marker.
+# which names the containers and keys the markers that hooks/pre-command and
+# lib/step-command.bash export, where an empty one would match an unset marker.
 plugin_check_hook() {
   if [[ -z "${BUILDKITE_JOB_ID:-}" ]]; then
     echo "+++ Error: The docker-run plugin needs BUILDKITE_JOB_ID, which the agent sets for every job."
