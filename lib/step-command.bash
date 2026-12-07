@@ -43,9 +43,10 @@ plugin_step_command() {
   fi
 
   # The agent splits this with shellwords, which also honours quotes. A shell
-  # whose path needs quoting is not supported here.
+  # whose path needs quoting is not supported here. An empty shell fails, as
+  # in the agent.
   local -a interpreter
-  read -r -a interpreter <<<"${BUILDKITE_SHELL:-/bin/bash -e -c}"
+  read -r -a interpreter <<<"${BUILDKITE_SHELL-/bin/bash -e -c}"
   if [[ ${#interpreter[@]} -eq 0 ]]; then
     echo "+++ Error: no shell set for job"
     return 1

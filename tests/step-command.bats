@@ -119,6 +119,18 @@ run_hook() {
   assert_output --partial "hook=unset name=unset"
 }
 
+@test "an empty BUILDKITE_SHELL fails, as in the agent" {
+  export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
+  export BUILDKITE_SHELL=""
+  export BUILDKITE_COMMAND="touch ${RAN}"
+
+  run "$PLUGIN_DIR/hooks/command"
+
+  assert_failure
+  assert_output --partial "no shell set for job"
+  [[ ! -e "$RAN" ]]
+}
+
 @test "a step command naming a script in the checkout runs it as ./<script>, made executable" {
   export BUILDKITE_PLUGIN_DOCKER_RUN_HOOK="pre-command"
   mkdir scripts
