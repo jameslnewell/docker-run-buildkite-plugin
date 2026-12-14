@@ -51,7 +51,7 @@ configuration:
       description: "Propagate AWS credential and region env vars (AWS_REGION, AWS_DEFAULT_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN)"
     propagate-buildkite-agent:
       type: boolean
-      description: "Mount the Buildkite agent socket and propagate BUILDKITE_AGENT_ACCESS_TOKEN so the container can run buildkite-agent commands"
+      description: "Mount the agent's buildkite-agent binary read-only at /usr/bin/buildkite-agent and propagate what it needs (BUILDKITE_JOB_ID, BUILDKITE_BUILD_ID, BUILDKITE_AGENT_ACCESS_TOKEN, BUILDKITE_AGENT_ENDPOINT, BUILDKITE_REQUEST_HEADER_*, and the Job API socket and token, which lets the container change the job's environment for later hooks), so the container can run buildkite-agent commands. Mirrors the official docker plugin's mount-buildkite-agent"
     propagate-buildkite-environment:
       type: boolean
       description: "Propagate CI, BUILDKITE and all BUILDKITE_* env vars from the host into the container"

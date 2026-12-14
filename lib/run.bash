@@ -154,12 +154,46 @@ if [[ "${BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_ENVIRONMENT:-false}" ==
   done < <(compgen -e)
 fi
 
+# Mirrors the official docker plugin's `mount-buildkite-agent`
+# (commands/run.sh in buildkite-plugins/docker-buildkite-plugin), so a step
+# moving between the two plugins gets the same agent inside the container.
 if [[ "${BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_AGENT:-false}" == "true" ]]; then
-  BUILDKITE_AGENT_SOCKET="/run/buildkite-agent/buildkite-agent.sock"
-  if [[ -S "${BUILDKITE_AGENT_SOCKET}" ]]; then
-    CREATE_ARGS+=(-v "${BUILDKITE_AGENT_SOCKET}:${BUILDKITE_AGENT_SOCKET}")
+  agent_binary="${BUILDKITE_AGENT_BINARY_PATH:-}"
+  if [[ -z "$agent_binary" ]]; then
+    agent_binary="$(command -v buildkite-agent)" || agent_binary=""
   fi
+  # Docker reads a bind source without a leading / as a named volume.
+  if [[ -n "$agent_binary" && "$agent_binary" != /* ]]; then
+    agent_binary="$(pwd)/${agent_binary#./}"
+  fi
+  # Checked because Docker creates a missing bind source as an empty directory,
+  # which would leave the container a directory where the agent should be. It
+  # only catches that when the agent and the Docker daemon share a filesystem.
+  if [[ -f "$agent_binary" && -x "$agent_binary" ]]; then
+    # Read-only, unlike the official plugin: the bind mount is the agent's own
+    # binary, and a container running as root could otherwise overwrite it.
+    CREATE_ARGS+=(-v "${agent_binary}:/usr/bin/buildkite-agent:ro")
+  else
+    echo "+++ :warning: Failed to find a buildkite-agent binary to mount into the container${agent_binary:+ at ${agent_binary}}"
+    echo "Set BUILDKITE_AGENT_BINARY_PATH to its location, or turn off propagate-buildkite-agent. The ids and token below are still passed, for an image with its own buildkite-agent."
+  fi
+  CREATE_ARGS+=(-e "BUILDKITE_JOB_ID")
+  CREATE_ARGS+=(-e "BUILDKITE_BUILD_ID")
   CREATE_ARGS+=(-e "BUILDKITE_AGENT_ACCESS_TOKEN")
+  # The agent sets these after writing BUILDKITE_ENV_FILE. They point the
+  # container's agent at the same Agent API as the host's (e.g. a shard header).
+  while read -r key; do
+    if [[ "$key" == "BUILDKITE_AGENT_ENDPOINT" || "$key" == BUILDKITE_REQUEST_HEADER_* ]]; then
+      CREATE_ARGS+=(-e "$key")
+    fi
+  done < <(compgen -e)
+  # The Job API backs `buildkite-agent env` and `redactor`. Checked for
+  # the same reason as the binary.
+  if [[ -S "${BUILDKITE_AGENT_JOB_API_SOCKET:-}" ]]; then
+    CREATE_ARGS+=(-e "BUILDKITE_AGENT_JOB_API_SOCKET")
+    CREATE_ARGS+=(-e "BUILDKITE_AGENT_JOB_API_TOKEN")
+    CREATE_ARGS+=(-v "${BUILDKITE_AGENT_JOB_API_SOCKET}:${BUILDKITE_AGENT_JOB_API_SOCKET}")
+  fi
 fi
 
 if [[ "$propagate_docker_daemon" == "true" ]]; then

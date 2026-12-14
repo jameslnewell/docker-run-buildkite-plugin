@@ -29,7 +29,7 @@ Options not defined in the Compose spec follow either the Docker CLI's naming or
 | `propagate-docker` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_DOCKER` | Deprecated alias for both of the above |
 | `propagate-ssh-agent` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_SSH_AGENT` | Forward the host SSH agent and known hosts |
 | `propagate-aws` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_AWS` | Propagate AWS credential and region env vars |
-| `propagate-buildkite-agent` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_AGENT` | Mount the Buildkite agent socket and token |
+| `propagate-buildkite-agent` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_AGENT` | Mount the `buildkite-agent` binary and propagate what it needs |
 | `propagate-buildkite-environment` | `BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_ENVIRONMENT` | Propagate `CI`, `BUILDKITE` and `BUILDKITE_*` |
 | `hook` | `BUILDKITE_PLUGIN_DOCKER_RUN_HOOK` | Hook phase to run in (`command`, `pre-command` or `post-command`) |
 

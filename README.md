@@ -7,7 +7,7 @@ Each phase (pull, create, run) is a separate log group in Buildkite, so it's eas
 ## Requirements
 
 - The `docker` CLI available to the Buildkite agent. The plugin only uses `docker pull`, `docker create`, `docker start` and `docker rm`, plus `docker container inspect` and `docker cp` when `copy-out` is set.
-- `propagate-buildkite-agent` additionally requires the agent socket at `/run/buildkite-agent/buildkite-agent.sock`.
+- `propagate-buildkite-agent` additionally requires a `buildkite-agent` binary that runs in the image (a Linux agent for a Linux image), found on `PATH` or named by `BUILDKITE_AGENT_BINARY_PATH`.
 
 ## Usage
 
@@ -198,7 +198,7 @@ A step can also list the plugin with `hook: pre-command` for setup and again wit
 | `propagate-docker` | boolean | `false` | **Deprecated.** Means `propagate-docker-daemon` and `propagate-docker-config` at once. Warns at runtime, and setting it to `true` alongside either of them is an error. See [Migrating from `propagate-docker`](#migrating-from-propagate-docker). |
 | `propagate-ssh-agent` | boolean | `false` | Forward the agent's SSH agent socket to `/run/ssh-agent` and set `SSH_AUTH_SOCK`. Also mounts the agent's `~/.ssh/known_hosts` (when present) at `/etc/ssh/ssh_known_hosts`, so `git`/`ssh` trust known hosts instead of hanging on an interactive host-key prompt. |
 | `propagate-aws` | boolean | `false` | Propagate `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. |
-| `propagate-buildkite-agent` | boolean | `false` | Mount the Buildkite agent socket and propagate `BUILDKITE_AGENT_ACCESS_TOKEN`, so the container can run `buildkite-agent` commands. |
+| `propagate-buildkite-agent` | boolean | `false` | Let the container run `buildkite-agent` commands (`annotate`, `artifact upload`, `meta-data`, …), as the official `docker` plugin's `mount-buildkite-agent` does. Mounts the agent's binary read-only at `/usr/bin/buildkite-agent`, taken from `BUILDKITE_AGENT_BINARY_PATH` or else `PATH` (warning, and mounting nothing, if that isn't an executable file). Propagates `BUILDKITE_JOB_ID`, `BUILDKITE_BUILD_ID`, `BUILDKITE_AGENT_ACCESS_TOKEN`, `BUILDKITE_AGENT_ENDPOINT` and any `BUILDKITE_REQUEST_HEADER_*` whether or not it mounts the binary, for an image with its own `buildkite-agent`. When the agent has a Job API socket (`BUILDKITE_AGENT_JOB_API_SOCKET`), mounts that too and propagates its token, for `buildkite-agent env` and `redactor`; that lets the container change the job's environment for the hooks after it. Artifact uploads to your own storage also need `propagate-buildkite-environment`, for `BUILDKITE_ARTIFACT_UPLOAD_DESTINATION` and its settings. |
 | `propagate-buildkite-environment` | boolean | `false` | Propagate `CI`, `BUILDKITE` and every `BUILDKITE_*` variable from the agent. |
 | `hook` | `command`, `pre-command` or `post-command` | `command` | Buildkite hook phase to run in. Use `pre-command` to run as setup before the main command hook, or `post-command` to run as teardown after it. Both collapse their log groups so they stay out of the way, and both run only the plugin's `command` in the container. The step's own command still runs once: on the agent, or in the container of a docker-run entry with `hook: command` on the same step; see [The step's command under pre-command and post-command](#the-steps-command-under-pre-command-and-post-command). |
 
