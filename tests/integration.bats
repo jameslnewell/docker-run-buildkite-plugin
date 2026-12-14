@@ -494,3 +494,25 @@ in_job_dir() {
   [[ $status -eq 0 ]]
   [[ "$(cat reports/junit.xml)" == "report" ]]
 }
+
+@test "integration: propagate-buildkite-agent gives the container a read-only agent and the job's ids" {
+  skip_if_no_docker
+
+  # A stand-in agent: the container runs whatever is mounted, so a script shows
+  # what the real binary would see without needing one built for the image.
+  printf '#!/bin/sh\necho "agent job=$BUILDKITE_JOB_ID build=$BUILDKITE_BUILD_ID"\n' > "${BATS_TEST_TMPDIR}/buildkite-agent"
+  chmod +x "${BATS_TEST_TMPDIR}/buildkite-agent"
+  export BUILDKITE_AGENT_BINARY_PATH="${BATS_TEST_TMPDIR}/buildkite-agent"
+  export BUILDKITE_BUILD_ID="docker-run-build-$$"
+  export BUILDKITE_PLUGIN_DOCKER_RUN_PROPAGATE_BUILDKITE_AGENT="true"
+  export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_0="sh"
+  export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_1="-c"
+  export BUILDKITE_PLUGIN_DOCKER_RUN_COMMAND_2='buildkite-agent && if echo > /usr/bin/buildkite-agent; then echo writable; else echo read-only; fi'
+
+  run bash "$PLUGIN_PATH/hooks/command"
+
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"agent job=${BUILDKITE_JOB_ID} build=${BUILDKITE_BUILD_ID}"* ]]
+  [[ "$output" == *"read-only"* ]]
+  [[ "$(cat "${BATS_TEST_TMPDIR}/buildkite-agent")" == *"agent job="* ]]
+}
